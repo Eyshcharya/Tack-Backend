@@ -1,0 +1,369 @@
+// prisma/schema.prisma
+// Tack - Fashion Social Platform Database Schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ===========================================
+// ENUMS
+// ===========================================
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum Undertone {
+  WARM
+  COOL
+  NEUTRAL
+}
+
+enum ColorSeason {
+  SPRING
+  SUMMER
+  AUTUMN
+  WINTER
+}
+
+enum ReactionType {
+  UPVOTE
+  DOWNVOTE
+}
+
+enum ReportReason {
+  INAPPROPRIATE_CONTENT
+  SPAM
+  HARASSMENT
+  COPYRIGHT
+  OTHER
+}
+
+enum InquiryCategory {
+  GENERAL
+  BUG
+  FEATURE
+  ACCOUNT
+  OTHER
+}
+
+enum InquiryStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum NotificationType {
+  REACTION
+  COMMENT
+  MENTION
+  SYSTEM
+  STITCH_BANNED
+  USER_BANNED
+}
+
+enum ReportStatus {
+  PENDING
+  REVIEWING
+  RESOLVED
+  DISMISSED
+}
+
+// ===========================================
+// USER & AUTHENTICATION
+// ===========================================
+
+model User {
+  id           String  @id @default(uuid())
+  email        String  @unique
+  username     String  @unique
+  passwordHash String  @map("password_hash")
+  displayName  String? @map("display_name")
+  bio          String?
+  avatarUrl    String? @map("avatar_url")
+  role         Role    @default(USER)
+
+  // Ban tracking
+  isBanned     Boolean   @default(false) @map("is_banned")
+  bannedAt     DateTime? @map("banned_at")
+  banReason    String?   @map("ban_reason")
+  banExpiresAt DateTime? @map("ban_expires_at")
+  bannedBy     String?   @map("banned_by")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Fashion profile
+  fashionInterests String[] @default([]) @map("fashion_interests")
+  height           Int?
+  bodyType         String?  @map("body_type")
+  weight           String?
+  hairType         String?  @map("hair_type")
+  hairColor        String?  @map("hair_color")
+  faceImageUrl     String?  @map("face_image_url")
+
+  // GDPR Consent tracking
+  facialConsentAt DateTime? @map("facial_consent_at")
+
+  // Relations (to be added as we build features)
+  facialProfile FacialProfile?
+  stitches      Stitch[]
+  comments      Comment[]
+  reactions     Reaction[]
+  reports       Report[]
+  supportInquiries SupportInquiry[]
+  notifications    Notification[]
+  stylingChats    StylingChat[]
+  facialAnalysisDailyUsages FacialAnalysisDailyUsage[]
+
+  @@map("users")
+}
+
+// ===========================================
+// FACIAL ANALYSIS
+// ===========================================
+
+model FacialProfile {
+  id     String @id @default(uuid())
+  userId String @unique @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Monk Skin Tone Scale (1-10)
+  monkSkinTone Int       @map("monk_skin_tone")
+  skinHexColor String    @map("skin_hex_color")
+  undertone    Undertone
+
+  // Seasonal color analysis
+  colorSeason ColorSeason @map("color_season")
+  subSeason   String?     @map("sub_season")
+
+  // Generated palettes (stored as JSON arrays of hex colors)
+  recommendedColors Json @map("recommended_colors")
+  colorsToAvoid     Json @map("colors_to_avoid")
+
+  // Additional analysis
+  faceShape String? @map("face_shape")
+
+  // Metadata
+  confidence Float
+  analyzedAt DateTime @default(now()) @map("analyzed_at")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("facial_profiles")
+}
+
+model FacialAnalysisDailyUsage {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  usageDate   DateTime @map("usage_date")
+  successCount Int     @default(0) @map("success_count")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, usageDate])
+  @@index([userId, usageDate])
+  @@map("facial_analysis_daily_usages")
+}
+
+// ===========================================
+// CONTENT (Stitches - Posts)
+// ===========================================
+
+model Stitch {
+  id       String @id @default(uuid())
+  authorId String @map("author_id")
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  title     String
+  content   String
+  imageUrls String[] @map("image_urls")
+  isDraft   Boolean  @default(false) @map("is_draft")
+
+  // Ban tracking
+  isBanned  Boolean  @default(false) @map("is_banned")
+  bannedAt  DateTime? @map("banned_at")
+  banReason String?   @map("ban_reason")
+  bannedBy  String?   @map("banned_by")
+
+  // Denormalized counters for performance
+  upvoteCount   Int @default(0) @map("upvote_count")
+  downvoteCount Int @default(0) @map("downvote_count")
+  commentCount  Int @default(0) @map("comment_count")
+
+  // Relations
+  tags      Tag[]
+  comments  Comment[]
+  reactions Reaction[]
+  reports   Report[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([authorId])
+  @@index([createdAt(sort: Desc)])
+  @@index([isDraft])
+  @@map("stitches")
+}
+
+model Tag {
+  id       String @id @default(uuid())
+  name     String @unique
+  slug     String @unique
+  useCount Int    @default(0) @map("use_count")
+
+  stitches Stitch[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("tags")
+}
+
+model Comment {
+  id       String @id @default(uuid())
+  authorId String @map("author_id")
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  stitchId String @map("stitch_id")
+  stitch   Stitch @relation(fields: [stitchId], references: [id], onDelete: Cascade)
+
+  content String
+
+  // Threading support (self-referential)
+  parentId String?   @map("parent_id")
+  parent   Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies  Comment[] @relation("CommentReplies")
+
+  // Reactions
+  reactions   Reaction[]
+  upvoteCount Int        @default(0) @map("upvote_count")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([stitchId])
+  @@index([authorId])
+  @@index([parentId])
+  @@map("comments")
+}
+
+model Reaction {
+  id     String       @id @default(uuid())
+  userId String       @map("user_id")
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type   ReactionType
+
+  // Polymorphic - can be on Stitch or Comment
+  stitchId  String?  @map("stitch_id")
+  stitch    Stitch?  @relation(fields: [stitchId], references: [id], onDelete: Cascade)
+  commentId String?  @map("comment_id")
+  comment   Comment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, stitchId])
+  @@unique([userId, commentId])
+  @@index([stitchId])
+  @@index([commentId])
+  @@map("reactions")
+}
+
+// ===========================================
+// REPORTS
+// ===========================================
+
+model Report {
+  id          String       @id @default(uuid())
+  userId      String       @map("user_id")
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stitchId    String       @map("stitch_id")
+  stitch      Stitch       @relation(fields: [stitchId], references: [id], onDelete: Cascade)
+  reason      ReportReason
+  description String?
+  status      ReportStatus @default(PENDING)
+  adminNotes  String?      @map("admin_notes")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, stitchId])
+  @@index([status])
+  @@index([reason])
+  @@index([createdAt(sort: Desc)])
+  @@map("reports")
+}
+
+// ===========================================
+// SUPPORT INQUIRIES
+// ===========================================
+
+model SupportInquiry {
+  id         String          @id @default(uuid())
+  userId     String          @map("user_id")
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subject    String
+  category   InquiryCategory
+  message    String
+  status     InquiryStatus   @default(OPEN)
+  adminNotes String?         @map("admin_notes")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([userId])
+  @@index([status])
+  @@index([category])
+  @@index([createdAt(sort: Desc)])
+  @@map("support_inquiries")
+}
+
+// ===========================================
+// NOTIFICATIONS
+// ===========================================
+
+model Notification {
+  id     String           @id @default(uuid())
+  userId String           @map("user_id")
+  user   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type   NotificationType
+  title  String
+  body   String
+  data   Json?
+  isRead Boolean          @default(false) @map("is_read")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId, isRead])
+  @@index([createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+// ===========================================
+// STYLING CHAT (AI Stylist)
+// ===========================================
+
+model StylingChat {
+  id     String @id @default(uuid())
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  title    String?
+  messages Json    // Array of {role, content, timestamp}
+  context  Json?   // Optional styling context (occasion, preferences)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([userId])
+  @@index([createdAt(sort: Desc)])
+  @@map("styling_chats")
+}
